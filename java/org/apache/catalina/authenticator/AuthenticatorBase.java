@@ -542,35 +542,14 @@ public abstract class AuthenticatorBase extends ValveBase
             return;
         }
 
-        // Make sure that constrained resources are not cached by web proxies
-        // or browsers as caching can provide a security hole
-        if (constraints != null && disableProxyCaching &&
-                !"POST".equalsIgnoreCase(request.getMethod())) {
-            if (securePagesWithPragma) {
-                // Note: These can cause problems with downloading files with IE
-                response.setHeader("Pragma", "No-cache");
-                response.setHeader("Cache-Control", "no-cache");
-                response.setHeader("Expires", DATE_ONE);
-            } else {
-                response.setHeader("Cache-Control", "private");
-            }
-        }
+        /*
+         * Make sure that constrained resources are not cached by web proxies or browsers as caching can provide a
+         * security hole.
+         */
+        disableCaching(constraints, request, response);
 
-        if (constraints != null) {
-            // Enforce any user data constraint for this security constraint
-            if (log.isDebugEnabled()) {
-                log.debug("Calling hasUserDataPermission()");
-            }
-            if (!realm.hasUserDataPermission(request, response, constraints)) {
-                if (log.isDebugEnabled()) {
-                    log.debug("Failed hasUserDataPermission() test");
-                }
-                /*
-                 * ASSERT: Authenticator already set the appropriate HTTP status
-                 * code, so we do not have to do anything special
-                 */
-                return;
-            }
+        if (!checkUserDataConstraints(realm, constraints, request, response)) {
+            return;
         }
 
         // Since authenticate modifies the response on failure,
@@ -615,16 +594,32 @@ public abstract class AuthenticatorBase extends ValveBase
                 log.debug("Calling authenticate()");
             }
 
-            if (jaspicProvider != null) {
+            boolean authenticated;
+            if (jaspicProvider == null) {
+                String methodBeforeAuthentication = request.getMethod();
+                authenticated = doAuthenticate(request, response);
+                if (authenticated && !methodBeforeAuthentication.equals(request.getMethod())) {
+                    /*
+                     * Authentication changed the request method (FORM authentication restored the original request).
+                     * Recalculate constraints since the request has changed.
+                     */
+                    constraints = realm.findSecurityConstraints(request, this.context);
+                    // Re-check if caching needs to be disabled since the request (and maybe constraints) have changed
+                    disableCaching(constraints, request, response);
+                    // Re-check user data constraints as constraints may have changed
+                    if (!checkUserDataConstraints(realm, constraints, request, response)) {
+                        return;
+                    }
+                }
+            } else {
                 jaspicState = getJaspicState(jaspicProvider, request, response, hasAuthConstraint);
                 if (jaspicState == null) {
                     return;
                 }
+                authenticated = authenticateJaspic(request, response, jaspicState, false);
             }
 
-            if (jaspicProvider == null && !doAuthenticate(request, response) ||
-                    jaspicProvider != null &&
-                            !authenticateJaspic(request, response, jaspicState, false)) {
+            if (!authenticated) {
                 if (log.isDebugEnabled()) {
                     log.debug("Failed authenticate() test");
                 }
@@ -662,6 +657,44 @@ public abstract class AuthenticatorBase extends ValveBase
         if (jaspicProvider != null) {
             secureResponseJspic(request, response, jaspicState);
         }
+    }
+
+
+    private void disableCaching(SecurityConstraint[] constraints, Request request, Response response) {
+        // Only disable caching where necessary
+        if (constraints != null && disableProxyCaching &&
+                !"POST".equalsIgnoreCase(request.getMethod())) {
+            if (securePagesWithPragma) {
+                // Note: These can cause problems with downloading files with IE
+                response.setHeader("Pragma", "No-cache");
+                response.setHeader("Cache-Control", "no-cache");
+                response.setHeader("Expires", DATE_ONE);
+            } else {
+                response.setHeader("Cache-Control", "private");
+            }
+        }
+    }
+
+
+    private boolean checkUserDataConstraints(Realm realm, SecurityConstraint[] constraints, Request request,
+            Response response) throws IOException {
+        if (constraints != null) {
+            // Enforce any user data constraint for this security constraint
+            if (log.isDebugEnabled()) {
+                log.debug("Calling hasUserDataPermission()");
+            }
+            if (!realm.hasUserDataPermission(request, response, constraints)) {
+                if (log.isDebugEnabled()) {
+                    log.debug("Failed hasUserDataPermission() test");
+                }
+                /*
+                 * ASSERT: Authenticator already set the appropriate HTTP status
+                 * code, so we do not have to do anything special
+                 */
+                return false;
+            }
+        }
+        return true;
     }
 
 

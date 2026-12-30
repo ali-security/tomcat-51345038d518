@@ -72,6 +72,44 @@ public class TestHttp2Limits extends Http2TestBase {
 
 
     @Test
+    public void testResetOverheadLimits() throws Exception {
+        http2Connect();
+
+        // Rapid reset: open a stream and immediately reset it, repeatedly
+        for (int i = 0; i < 100; i++) {
+            int streamId = 3 + (2 * i);
+            try {
+                sendSimpleGetRequest(streamId);
+                sendRst(streamId, Http2Error.CANCEL.getCode());
+                sendPing();
+                // Read until the Ping-Ack (connection still open) or a Goaway
+                while (true) {
+                    parser.readFrame(true);
+                    String trace = output.getTrace();
+                    if (trace.contains("0-Goaway-[") &&
+                            trace.contains("-[" + Http2Error.ENHANCE_YOUR_CALM.getCode() + "]-[Connection [")) {
+                        // Test passed
+                        return;
+                    } else if (trace.contains("0-Goaway-")) {
+                        Assert.fail("Unexpected output: " + trace);
+                    } else if (trace.contains("0-Ping-Ack-")) {
+                        output.clearTrace();
+                        break;
+                    }
+                }
+            } catch (IOException ioe) {
+                // Server closed connection before client has a chance to read
+                // the Goaway frame. Treat this as a pass.
+                return;
+            }
+        }
+
+        // Test failed
+        Assert.fail("Connection not closed down");
+    }
+
+
+    @Test
     public void testHeaderLimits1x128() throws Exception {
         // Well within limits
         doTestHeaderLimits(1, 128, FailureMode.NONE);

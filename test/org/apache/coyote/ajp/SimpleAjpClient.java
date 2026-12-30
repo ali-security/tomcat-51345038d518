@@ -283,6 +283,10 @@ public class SimpleAjpClient {
         socket = SocketFactory.getDefault().createSocket(host, port);
     }
 
+    public void setSoTimeout(int timeout) throws IOException {
+        socket.setSoTimeout(timeout);
+    }
+
     public void disconnect() throws IOException {
         socket.close();
         socket = null;

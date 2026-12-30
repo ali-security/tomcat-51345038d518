@@ -617,6 +617,55 @@ public class TestAbstractAjpProcessor extends TomcatBaseTest {
     }
 
 
+    /*
+     * When a request ends in error before the request body has been read, the
+     * end of the response must be written immediately and the connection
+     * closed rather than blocking a processing thread while waiting for a
+     * request body packet that the proxy may never send.
+     */
+    @Test
+    public void testErrorWithUnsentRequestBody() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = tomcat.addContext("", null);
+        Tomcat.addServlet(ctx, "snoop", new SnoopServlet());
+        ctx.addServletMappingDecoded("/", "snoop");
+
+        tomcat.start();
+
+        SimpleAjpClient ajpClient = new SimpleAjpClient();
+        ajpClient.setPort(getPort());
+        ajpClient.connect();
+
+        validateCpong(ajpClient.cping());
+
+        // Fail fast rather than wait for the server's read timeout
+        ajpClient.setSoTimeout(5000);
+
+        ajpClient.setUri("/");
+        ajpClient.setMethod("POST");
+        TesterAjpMessage forwardMessage = ajpClient.createForwardMessage();
+        // Multiple content lengths trigger a 400 response
+        forwardMessage.addHeader(0xA008, "9");
+        forwardMessage.addHeader(0xA008, "9");
+        forwardMessage.end();
+
+        // Deliberately do not send the request body
+        TesterAjpMessage responseHeaders = ajpClient.sendMessage(forwardMessage);
+        validateResponseHeaders(responseHeaders, 400, "400");
+
+        // Skip any response body messages until the end message
+        TesterAjpMessage message = ajpClient.readMessage();
+        while (message.buf[4] == 0x03) {
+            message = ajpClient.readMessage();
+        }
+        validateResponseEnd(message, false);
+
+        ajpClient.disconnect();
+    }
+
+
     public void doTestPost(boolean multipleCL, int expectedStatus,
                            String expectedMessage) throws Exception {
 

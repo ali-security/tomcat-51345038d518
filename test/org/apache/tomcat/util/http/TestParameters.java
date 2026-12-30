@@ -223,6 +223,11 @@ public class TestParameters {
         }
         Assert.assertNotNull(e);
 
+        // The rejected parameter must not be counted (CVE-2023-28709) else the
+        // remaining limit for multipart parts would be computed as -1
+        // (unlimited)
+        Assert.assertEquals(2, p.size());
+
         // Check current parameters remain unaffected
         names = p.getParameterNames();
         Assert.assertTrue(names.hasMoreElements());

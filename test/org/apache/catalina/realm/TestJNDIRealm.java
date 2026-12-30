@@ -17,12 +17,17 @@
 package org.apache.catalina.realm;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.Principal;
+import java.util.ArrayList;
+import java.util.Hashtable;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import javax.naming.AuthenticationException;
 import javax.naming.NamingEnumeration;
 import javax.naming.NamingException;
 import javax.naming.directory.BasicAttributes;
@@ -40,6 +45,7 @@ import org.junit.Test;
 
 import org.apache.catalina.Context;
 import org.apache.catalina.LifecycleException;
+import org.apache.juli.logging.LogFactory;
 import org.apache.naming.NameParserImpl;
 import org.apache.tomcat.unittest.TesterContext;
 import org.apache.tomcat.util.security.MD5Encoder;
@@ -130,6 +136,78 @@ public class TestJNDIRealm {
         (new Thread(() -> { realm.authenticate("foo", "bar"); latch.countDown(); })).start();
 
         Assert.assertTrue(latch.await(30, TimeUnit.SECONDS));
+    }
+
+
+    @Test
+    public void testBindAsUserForcesSimpleBindWithGssapi() throws Exception {
+        doTestBindAsUserForcesSimpleBind("GSSAPI", true);
+    }
+
+
+    @Test
+    public void testBindAsUserForcesSimpleBindWithNone() throws Exception {
+        doTestBindAsUserForcesSimpleBind("none", true);
+    }
+
+
+    @Test
+    public void testBindAsUserForcesSimpleBindWithoutAuthentication() throws Exception {
+        doTestBindAsUserForcesSimpleBind(null, true);
+    }
+
+
+    @Test
+    public void testBindAsUserFailedBindRestoresEnvironment() throws Exception {
+        doTestBindAsUserForcesSimpleBind("DIGEST-MD5", false);
+    }
+
+
+    private void doTestBindAsUserForcesSimpleBind(String configuredAuthentication, boolean bindSucceeds)
+            throws Exception {
+        final Hashtable<Object,Object> env = new Hashtable<>();
+        if (configuredAuthentication != null) {
+            env.put(javax.naming.Context.SECURITY_AUTHENTICATION, configuredAuthentication);
+        }
+        final List<Object> authenticationAtBind = new ArrayList<>();
+        final List<Object> principalAtBind = new ArrayList<>();
+
+        DirContext dirContext = (DirContext) Proxy.newProxyInstance(TestJNDIRealm.class.getClassLoader(),
+                new Class<?>[] { DirContext.class }, (proxy, method, args) -> {
+                    switch (method.getName()) {
+                        case "addToEnvironment":
+                            return env.put(args[0], args[1]);
+                        case "removeFromEnvironment":
+                            return env.remove(args[0]);
+                        case "getEnvironment":
+                            return new Hashtable<>(env);
+                        case "getAttributes":
+                            authenticationAtBind.add(env.get(javax.naming.Context.SECURITY_AUTHENTICATION));
+                            principalAtBind.add(env.get(javax.naming.Context.SECURITY_PRINCIPAL));
+                            if (!bindSucceeds) {
+                                throw new AuthenticationException();
+                            }
+                            return new BasicAttributes();
+                        default:
+                            return null;
+                    }
+                });
+
+        JNDIRealm realm = new JNDIRealm();
+        realm.containerLog = LogFactory.getLog(TestJNDIRealm.class);
+        JNDIRealm.User user = new JNDIRealm.User(USER, "cn=" + USER, null, null, null);
+
+        boolean validated = realm.bindAsUser(dirContext, user, PASSWORD);
+
+        Assert.assertEquals(bindSucceeds, validated);
+        // The credentials must have been checked with a simple bind as the user
+        Assert.assertEquals(1, authenticationAtBind.size());
+        Assert.assertEquals("simple", authenticationAtBind.get(0));
+        Assert.assertEquals("cn=" + USER, principalAtBind.get(0));
+        // The configured mechanism and the connection credentials are restored
+        Assert.assertEquals(configuredAuthentication, env.get(javax.naming.Context.SECURITY_AUTHENTICATION));
+        Assert.assertNull(env.get(javax.naming.Context.SECURITY_PRINCIPAL));
+        Assert.assertNull(env.get(javax.naming.Context.SECURITY_CREDENTIALS));
     }
 
 

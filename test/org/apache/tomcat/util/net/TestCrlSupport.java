@@ -79,9 +79,10 @@ public class TestCrlSupport extends TomcatBaseTest {
         super.setUp();
         Tomcat tomcat = getTomcatInstance();
         if (sslImplementationName.contains("openssl")) {
+            AprLifecycleListener listener = new AprLifecycleListener();
             Assume.assumeTrue(AprLifecycleListener.isAprAvailable());
             StandardServer server = (StandardServer) tomcat.getServer();
-            server.addLifecycleListener(new AprLifecycleListener());
+            server.addLifecycleListener(listener);
         }
         TesterSupport.configureSSLImplementation(tomcat, sslImplementationName);
         TesterSupport.configureClientCertContext(tomcat);

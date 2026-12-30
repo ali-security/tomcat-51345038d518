@@ -47,6 +47,13 @@ public class TestLoadBalancerDrainingValve {
         String[] jkActivations = new String[] { "ACT", "DIS" };
         Boolean[] booleans = new Boolean[] { Boolean.TRUE, Boolean.FALSE };
         String[] queryStrings = new String[] { null, "foo=bar" };
+        // Pairs of request URI and the expected URI in the redirect Location
+        String[][] requestURIs = new String[][] {
+                { "/test/path", "/test/path" },
+                { "//example.com/path", "/example.com/path" },
+                { "/\\example.com/path", "/example.com/path" },
+                { "/;JSESSIONID=cafebabe/example.com/path", "/example.com/path" },
+                { "/test;JSESSIONID=cafebabe/path", "/test/path" } };
 
         List<Object[]> parameterSets = new ArrayList<>();
             for (String jkActivation : jkActivations) {
@@ -57,8 +64,11 @@ public class TestLoadBalancerDrainingValve {
                         for (String queryString : queryStrings) {
                             for (Boolean secureRequest : booleans) {
                                 for (Boolean secureSessionConfig : booleans) {
-                                    parameterSets.add(new Object[] { jkActivation, validSessionId, expectInvokeNext,
-                                            enableIgnore, queryString, secureRequest, secureSessionConfig});
+                                    for (String[] requestURI : requestURIs) {
+                                        parameterSets.add(new Object[] { jkActivation, validSessionId,
+                                                expectInvokeNext, enableIgnore, queryString, secureRequest,
+                                                secureSessionConfig, requestURI[0], requestURI[1] });
+                                    }
                                 }
                             }
                         }
@@ -90,6 +100,12 @@ public class TestLoadBalancerDrainingValve {
     @Parameter(6)
     public boolean secureSessionConfig;
 
+    @Parameter(7)
+    public String requestURI;
+
+    @Parameter(8)
+    public String expectedRequestURI;
+
 
     @Test
     public void runValve() throws Exception {
@@ -101,7 +117,6 @@ public class TestLoadBalancerDrainingValve {
 
         String sessionCookieName = "JSESSIONID";
         String sessionId = "cafebabe";
-        String requestURI = "/test/path";
         SessionCookieConfig cookieConfig = new CookieConfig();
         cookieConfig.setDomain("example.com");
         cookieConfig.setName(sessionCookieName);
@@ -154,11 +169,11 @@ public class TestLoadBalancerDrainingValve {
                 // These two lines just mean EasyMock.expect(response.addCookie) but for a void method
                 response.addCookie(expectedCookie);
                 EasyMock.expect(ctx.getSessionCookieName()).andReturn(sessionCookieName); // Indirect call
-                String expectedRequestURI = requestURI;
+                String expectedLocation = expectedRequestURI;
                 if(null != queryString) {
-                  expectedRequestURI = expectedRequestURI + '?' + queryString;
+                  expectedLocation = expectedLocation + '?' + queryString;
                 }
-                response.setHeader("Location", expectedRequestURI);
+                response.setHeader("Location", expectedLocation);
                 response.setStatus(307);
             }
         }

@@ -72,6 +72,12 @@ public class AsyncContextImpl implements AsyncContext, AsyncContextCallback {
     private Context context = null;
     // Default of 30000 (30s) is set by the connector
     private long timeout = -1;
+    /*
+     * Set once error processing has started for this async cycle so that
+     * HttpServletRequest.upgrade() can be refused even while the async state
+     * machine is still in MUST_ERROR (which isAsyncError() does not report).
+     */
+    private volatile boolean errorProcessingStarted = false;
     private AsyncEvent event = null;
     private volatile Request request;
 
@@ -292,6 +298,16 @@ public class AsyncContextImpl implements AsyncContext, AsyncContextCallback {
         request = null;
         clearServletRequestResponse();
         timeout = -1;
+        errorProcessingStarted = false;
+    }
+
+
+    /**
+     * @return {@code true} if error processing has started for the current
+     *         asynchronous cycle
+     */
+    public boolean isErrorProcessingStarted() {
+        return errorProcessingStarted;
     }
 
     private void clearServletRequestResponse() {
@@ -395,6 +411,7 @@ public class AsyncContextImpl implements AsyncContext, AsyncContextCallback {
 
 
     public void setErrorState(Throwable t, boolean fireOnError) {
+        errorProcessingStarted = true;
         if (t!=null) {
             request.setAttribute(RequestDispatcher.ERROR_EXCEPTION, t);
         }

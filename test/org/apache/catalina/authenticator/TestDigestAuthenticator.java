@@ -176,6 +176,12 @@ public class TestDigestAuthenticator extends TomcatBaseTest {
     }
 
     @Test
+    public void testInvalidUserNullPassword() throws Exception {
+        doTest("invalid", "null", CONTEXT_PATH + URI, false, true, REALM, true, true,
+                NC1, NC2, CNONCE, QOP, false, false);
+    }
+
+    @Test
     public void testReplay() throws Exception {
         doTest(USER, PWD, CONTEXT_PATH + URI, false, true, REALM, true, true,
                 NC1, NC1, CNONCE, QOP, true, false);

@@ -18,6 +18,10 @@ package org.apache.catalina.servlets;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.Hashtable;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -287,4 +291,48 @@ public class TestWebdavServlet extends TomcatBaseTest {
         return TomcatBaseTest.getUrl(path, out, resHead);
     }
 
+
+    /*
+     * A recursive COPY must not copy the special directories (WEB-INF/META-INF) when access to them is disabled, else
+     * their content becomes accessible at the destination.
+     */
+    @Test
+    public void testCopySkipsSpecialPaths() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        File docBase = new File(getTemporaryDirectory(), "webdav-copy-special");
+        File webInf = new File(docBase, "WEB-INF");
+        File metaInf = new File(docBase, "META-INF");
+        Assert.assertTrue(webInf.mkdirs());
+        Assert.assertTrue(metaInf.mkdirs());
+        addDeleteOnTearDown(docBase);
+        Files.write(new File(webInf, "secret.txt").toPath(), "secret".getBytes(StandardCharsets.ISO_8859_1));
+        Files.write(new File(metaInf, "secret.txt").toPath(), "secret".getBytes(StandardCharsets.ISO_8859_1));
+
+        Context ctx = tomcat.addContext("", docBase.getAbsolutePath());
+        WebdavServlet servlet = new WebdavServlet();
+        Wrapper webdav = Tomcat.addServlet(ctx, "webdav", servlet);
+        webdav.addInitParameter("readonly", "false");
+        webdav.setLoadOnStartup(1);
+        ctx.addServletMappingDecoded("/*", "webdav");
+
+        tomcat.start();
+
+        // copyResource(Hashtable,String,String) is the recursive copy used for each member of a COPY
+        Method copy = WebdavServlet.class.getDeclaredMethod("copyResource", Hashtable.class, String.class,
+                String.class);
+        copy.setAccessible(true);
+
+        Hashtable<String,Integer> errorList = new Hashtable<>();
+        Assert.assertEquals(Boolean.TRUE, copy.invoke(servlet, errorList, "/WEB-INF", "/copy-web-inf"));
+        Assert.assertEquals(Boolean.TRUE, copy.invoke(servlet, errorList, "/META-INF", "/copy-meta-inf"));
+        Assert.assertTrue(errorList.toString(), errorList.isEmpty());
+
+        Assert.assertFalse(new File(docBase, "copy-web-inf").exists());
+        Assert.assertFalse(new File(docBase, "copy-meta-inf").exists());
+
+        ByteChunk res = new ByteChunk();
+        int rc = getUrl("http://localhost:" + getPort() + "/copy-web-inf/secret.txt", res, null);
+        Assert.assertEquals(HttpServletResponse.SC_NOT_FOUND, rc);
+    }
 }

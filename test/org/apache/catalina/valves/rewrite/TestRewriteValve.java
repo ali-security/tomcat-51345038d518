@@ -16,11 +16,19 @@
  */
 package org.apache.catalina.valves.rewrite;
 
+import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import javax.servlet.ServletException;
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpSession;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -626,6 +634,108 @@ public class TestRewriteValve extends TomcatBaseTest {
     public void testMultiLine002() throws Exception {
         doTestRewrite("RewriteRule /dummy /a\nRewriteRule /a /c [L]", "/dummy", "/c");
     }
+
+    @Test
+    public void testRedirectEncodesSessionId() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = tomcat.addContext("redirect", null);
+
+        RewriteValve rewriteValve = new RewriteValve();
+        ctx.getPipeline().addValve(rewriteValve);
+        rewriteValve.setConfiguration("RewriteRule ^/from/(.*) /to/$1 [R]");
+
+        Tomcat.addServlet(ctx, "session", new SessionInfoServlet(true));
+        ctx.addServletMappingDecoded("/create", "session");
+        Tomcat.addServlet(ctx, "tester", new TesterServlet());
+        ctx.addServletMappingDecoded("/to/b", "tester");
+
+        tomcat.start();
+
+        // Create a session and obtain its ID
+        ByteChunk res = new ByteChunk();
+        int rc = getUrl("http://localhost:" + getPort() + "/redirect/create", res, null);
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+        res.setCharset(StandardCharsets.UTF_8);
+        String sessionId = res.toString().trim();
+        Assert.assertFalse(sessionId.isEmpty());
+
+        // Request the redirect using URL based session tracking
+        res.recycle();
+        Map<String, List<String>> resHead = new HashMap<>();
+        rc = methodUrl("http://localhost:" + getPort() + "/redirect/from/b;jsessionid=" + sessionId,
+                res, DEFAULT_CLIENT_TIMEOUT_MS, null, resHead, "GET", false);
+        Assert.assertEquals(HttpServletResponse.SC_FOUND, rc);
+        List<String> locations = resHead.get("Location");
+        Assert.assertNotNull(locations);
+        Assert.assertFalse(locations.isEmpty());
+        String location = locations.get(0);
+        Assert.assertTrue(location, location.contains("/redirect/to/b;jsessionid=" + sessionId));
+    }
+
+
+    @Test
+    public void testRewriteDiscardsRequestedSessionId() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // Contexts with different session cookie names
+        Context ctxA = tomcat.addContext("/a", null);
+        Tomcat.addServlet(ctxA, "tester", new TesterServlet());
+        ctxA.addServletMappingDecoded("/*", "tester");
+
+        Context ctxB = tomcat.addContext("/b", null);
+        ctxB.setSessionCookieName("BSESSIONID");
+        Tomcat.addServlet(ctxB, "session", new SessionInfoServlet(false));
+        ctxB.addServletMappingDecoded("/*", "session");
+
+        // Host level rewrite moves the request across contexts
+        RewriteValve rewriteValve = new RewriteValve();
+        tomcat.getHost().getPipeline().addValve(rewriteValve);
+        rewriteValve.setConfiguration("RewriteRule ^/a/(.*) /b/$1");
+
+        tomcat.start();
+
+        ByteChunk res = new ByteChunk();
+        Map<String, List<String>> reqHead = new HashMap<>();
+        reqHead.put("Cookie", Collections.singletonList("JSESSIONID=" + SESSION_MARKER));
+        int rc = getUrl("http://localhost:" + getPort() + "/a/x", res, reqHead, null);
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+        res.setCharset(StandardCharsets.UTF_8);
+        String body = res.toString();
+        // The session ID requested for context /a must not leak into /b
+        Assert.assertFalse(body, body.contains(SESSION_MARKER));
+        Assert.assertEquals("null", body.trim());
+    }
+
+
+    private static final String SESSION_MARKER = "FIXATEDSESSIONID0123456789";
+
+
+    private static class SessionInfoServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final boolean create;
+
+        SessionInfoServlet(boolean create) {
+            this.create = create;
+        }
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp)
+                throws ServletException, IOException {
+            resp.setContentType("text/plain");
+            resp.setCharacterEncoding("UTF-8");
+            if (create) {
+                HttpSession session = req.getSession(true);
+                resp.getWriter().print(session.getId());
+            } else {
+                resp.getWriter().print(String.valueOf(req.getRequestedSessionId()));
+            }
+        }
+    }
+
 
     private void doTestRewrite(String config, String request, String expectedURI) throws Exception {
         doTestRewrite(config, request, expectedURI, null);

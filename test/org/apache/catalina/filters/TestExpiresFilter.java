@@ -35,12 +35,15 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
+import org.apache.catalina.connector.Request;
+import org.apache.catalina.connector.Response;
 import org.apache.catalina.filters.ExpiresFilter.Duration;
 import org.apache.catalina.filters.ExpiresFilter.DurationUnit;
 import org.apache.catalina.filters.ExpiresFilter.ExpiresConfiguration;
 import org.apache.catalina.filters.ExpiresFilter.StartingPoint;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
+import org.apache.catalina.valves.ValveBase;
 import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.collections.CaseInsensitiveKeyMap;
 import org.apache.tomcat.util.descriptor.web.FilterDef;
@@ -348,6 +351,76 @@ public class TestExpiresFilter extends TomcatBaseTest {
         };
 
         validate(servlet, Integer.valueOf(1 * 60));
+    }
+
+    /*
+     * Cache-Control set on the wrapped response before the filter runs (e.g.
+     * by an authenticator) must not be discarded when max-age is added.
+     */
+    @Test
+    public void testCacheControlFromWrappedResponseIsRetained() throws Exception {
+        doTestCacheControlFromWrappedResponse(false);
+    }
+
+    @Test
+    public void testCacheControlFromWrappedResponseAndServletIsRetained() throws Exception {
+        doTestCacheControlFromWrappedResponse(true);
+    }
+
+    private void doTestCacheControlFromWrappedResponse(final boolean servletAddsHeader) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Context root = tomcat.addContext("", TEMP_DIR);
+
+        root.getPipeline().addValve(new ValveBase() {
+            @Override
+            public void invoke(Request request, Response response) throws IOException, ServletException {
+                response.setHeader("Cache-Control", "no-store");
+                getNext().invoke(request, response);
+            }
+        });
+
+        FilterDef filterDef = new FilterDef();
+        filterDef.addInitParameter("ExpiresDefault", "access plus 1 minute");
+        filterDef.setFilterClass(ExpiresFilter.class.getName());
+        filterDef.setFilterName(ExpiresFilter.class.getName());
+        root.addFilterDef(filterDef);
+
+        FilterMap filterMap = new FilterMap();
+        filterMap.setFilterName(ExpiresFilter.class.getName());
+        filterMap.addURLPatternDecoded("*");
+        root.addFilterMap(filterMap);
+
+        HttpServlet servlet = new HttpServlet() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected void service(HttpServletRequest request, HttpServletResponse response)
+                    throws ServletException, IOException {
+                response.setContentType("image/jpeg");
+                if (servletAddsHeader) {
+                    response.addHeader("Cache-Control", "private");
+                }
+                response.getWriter().print("Hello world");
+            }
+        };
+        Tomcat.addServlet(root, "servlet", servlet);
+        root.addServletMappingDecoded("/test", "servlet");
+
+        tomcat.start();
+
+        ByteChunk bc = new ByteChunk();
+        Map<String,List<String>> responseHeaders = new CaseInsensitiveKeyMap<>();
+        int rc = getUrl("http://localhost:" + getPort() + "/test", bc, responseHeaders);
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+
+        List<String> values = responseHeaders.get("Cache-Control");
+        Assert.assertNotNull(values);
+        String cacheControl = String.join(",", values);
+        Assert.assertTrue(cacheControl, cacheControl.contains("no-store"));
+        Assert.assertTrue(cacheControl, cacheControl.contains("max-age="));
+        if (servletAddsHeader) {
+            Assert.assertTrue(cacheControl, cacheControl.contains("private"));
+        }
     }
 
     @Test

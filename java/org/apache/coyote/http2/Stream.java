@@ -440,6 +440,10 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
             return;
         }
 
+        // Swallow any remaining headers for this stream as the stream is
+        // going to be reset
+        handler.getHpackDecoder().setHeaderEmitter(Http2UpgradeHandler.HEADER_SINK);
+
         throw headerException;
     }
 

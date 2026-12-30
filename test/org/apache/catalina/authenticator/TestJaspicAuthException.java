@@ -85,7 +85,8 @@ public class TestJaspicAuthException extends TomcatBaseTest {
 
             Assert.assertTrue("The ServerAuthModule was not called", ThrowingServerAuthModule.called);
             Assert.assertEquals(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, rc);
-            Assert.assertFalse(bc.toString().contains("OK"));
+            // The protected resource must not have been served
+            Assert.assertTrue(bc.getLength() == 0 || !bc.toString().contains("OK"));
         } finally {
             factory.removeRegistration(registrationId);
         }

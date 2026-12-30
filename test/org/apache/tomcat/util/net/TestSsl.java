@@ -416,6 +416,48 @@ public class TestSsl extends TomcatBaseTest {
         client.disconnect();
     }
 
+    @Test
+    public void testSniProtocolHostNameTrailingPeriod() throws Exception {
+        System.setProperty("jsse.enableSNIExtension", "true");
+        ClientSSLSocketFactory clientSSLSocketFactory = TesterSupport.configureClientSsl();
+        Tomcat tomcat = getTomcatInstance();
+        Assert.assertTrue(tomcat.getConnector().setProperty("strictSni", "true"));
+
+        File appDir = new File(getBuildDirectory(), "webapps/examples");
+        Context ctxt  = tomcat.addWebapp(null, "/examples", appDir.getAbsolutePath());
+        ctxt.addApplicationListener(WsContextListener.class.getName());
+
+        TesterSupport.initSsl(tomcat);
+
+        // Only foobar has its own config, localhost uses the default one
+        addSniSslHostConfig(tomcat, "foobar");
+
+        tomcat.start();
+
+        // SNI localhost selects the default config, the absolute host name
+        // in the host header must still be matched against the foobar config
+        SSLSocket sslSocket = (SSLSocket) clientSSLSocketFactory.createSocket("localhost", getPort());
+        List<SNIServerName> serverNames = new ArrayList<>(1);
+        serverNames.add(new SNIHostName("localhost"));
+        SSLParameters params = sslSocket.getSSLParameters();
+        params.setServerNames(serverNames);
+        sslSocket.setSSLParameters(params);
+
+        Client client = new Client();
+        client.setPort(getPort());
+        client.setRequest(new String[] {
+                "GET /examples/servlets/servlet/HelloWorldExample HTTP/1.1" + CRLF +
+                    "Host: foobar." + CRLF +
+                    "Connection: Close" + CRLF +
+                    CRLF
+                });
+        client.connect(sslSocket);
+        client.processRequest(true);
+
+        Assert.assertTrue(client.getResponseLine(), client.isResponse400());
+        client.disconnect();
+    }
+
     private static void addSniSslHostConfig(Tomcat tomcat, String hostName) {
         SSLHostConfig sslHostConfig = new SSLHostConfig();
         SSLHostConfigCertificate certificate = new SSLHostConfigCertificate(sslHostConfig, Type.UNDEFINED);

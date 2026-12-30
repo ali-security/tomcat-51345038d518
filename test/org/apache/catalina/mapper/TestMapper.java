@@ -307,6 +307,37 @@ public class TestMapper extends LoggingBaseTest {
     }
 
     @Test
+    public void testMapHostTrailingPeriod() throws Exception {
+        MappingData mappingData = new MappingData();
+        MessageBytes host = MessageBytes.newInstance();
+        host.setString("iowejoiejfoiew.");
+        MessageBytes uri = MessageBytes.newInstance();
+        uri.setString("/foo/bar/blah/bobou/foo");
+        uri.toChars();
+        uri.getCharChunk().setLimit(-1);
+
+        mapper.map(host, uri, null, mappingData);
+        Assert.assertEquals("blah7", mappingData.host.getName());
+        Assert.assertEquals("context2", mappingData.context.getName());
+        // The host name must be restored after mapping
+        Assert.assertEquals("iowejoiejfoiew.", host.toString());
+
+        mappingData.recycle();
+        MessageBytes wildcard = MessageBytes.newInstance();
+        wildcard.setString("foo.net.");
+        mapper.map(wildcard, uri, null, mappingData);
+        Assert.assertEquals("blah16", mappingData.host.getName());
+        Assert.assertEquals("foo.net.", wildcard.toString());
+
+        mappingData.recycle();
+        MessageBytes period = MessageBytes.newInstance();
+        period.setString(".");
+        mapper.map(period, uri, null, mappingData);
+        // Default host
+        Assert.assertEquals("blah3", mappingData.host.getName());
+    }
+
+    @Test
     public void testAddRemoveContextVersion() throws Exception {
         final String hostName = "iowejoiejfoiew";
         final int iowPos = 4;

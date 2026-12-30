@@ -18,6 +18,7 @@ package org.apache.tomcat.util.net;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -70,6 +71,71 @@ public class TestTLSClientHelloExtractor {
         testInput.put((byte) 0);
 
         doTestInputNeedRead(testInput);
+    }
+
+
+    @Test
+    public void testSniHostName() throws IOException {
+        TLSClientHelloExtractor extractor = new TLSClientHelloExtractor(createClientHello("foobar"));
+        Assert.assertEquals(ExtractorResult.COMPLETE, extractor.getResult());
+        Assert.assertEquals("foobar", extractor.getSNIValue());
+    }
+
+
+    @Test(expected=IOException.class)
+    public void testSniHostNameTrailingPeriod() throws IOException {
+        // RFC 6066 does not allow a trailing period in the SNI host name
+        new TLSClientHelloExtractor(createClientHello("foobar."));
+    }
+
+
+    private static ByteBuffer createClientHello(String sniHostName) {
+        byte[] name = sniHostName.getBytes(StandardCharsets.US_ASCII);
+
+        ByteBuffer sni = ByteBuffer.allocate(name.length + 9);
+        // Extension type 0 (server name)
+        sni.putChar((char) 0);
+        // Extension data size
+        sni.putChar((char) (name.length + 5));
+        // Server name list size
+        sni.putChar((char) (name.length + 3));
+        // Name type 0 (host name)
+        sni.put((byte) 0);
+        sni.putChar((char) name.length);
+        sni.put(name);
+
+        ByteBuffer hello = ByteBuffer.allocate(1024);
+        // Version TLS 1.2
+        hello.put((byte) 3);
+        hello.put((byte) 3);
+        // Random
+        hello.put(new byte[32]);
+        // Session ID length 0
+        hello.put((byte) 0);
+        // One cipher suite (TLS_RSA_WITH_AES_128_CBC_SHA)
+        hello.putChar((char) 2);
+        hello.putChar((char) 0x002f);
+        // One compression method (null)
+        hello.put((byte) 1);
+        hello.put((byte) 0);
+        // Extensions
+        hello.putChar((char) sni.capacity());
+        hello.put(sni.array());
+        hello.flip();
+
+        ByteBuffer result = ByteBuffer.allocate(2048);
+        // TLS handshake record, TLS 1.0
+        result.put((byte) 22);
+        result.put((byte) 3);
+        result.put((byte) 1);
+        // Record length
+        result.putChar((char) (hello.remaining() + 4));
+        // Client hello
+        result.put((byte) 1);
+        result.put((byte) 0);
+        result.putChar((char) hello.remaining());
+        result.put(hello);
+        return result;
     }
 
 

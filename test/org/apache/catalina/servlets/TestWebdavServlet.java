@@ -20,12 +20,16 @@ import java.io.File;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import javax.servlet.http.HttpServletResponse;
 
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.Context;
+import org.apache.catalina.Wrapper;
+import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
 import org.apache.tomcat.util.buf.ByteChunk;
@@ -142,6 +146,140 @@ public class TestWebdavServlet extends TomcatBaseTest {
         Assert.assertEquals(HttpServletResponse.SC_NOT_FOUND, rc);
 
     }
+
+    private static final String LOCK_BODY =
+            "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n" +
+            "<D:lockinfo xmlns:D='DAV:'>\n" +
+            "  <D:lockscope><D:exclusive/></D:lockscope>\n" +
+            "  <D:locktype><D:write/></D:locktype>\n" +
+            "  <D:owner>someone</D:owner>\n" +
+            "</D:lockinfo>";
+
+    private static final String PROPFIND_PROP =
+            "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n" +
+            "<D:propfind xmlns:D='DAV:'>\n" +
+            "  <D:prop><D:getcontentlength/></D:prop>\n" +
+            "</D:propfind>";
+
+
+    /*
+     * Only tests LOCK bodies exceeding limit. Other tests cover valid LOCK bodies.
+     */
+    @Test
+    public void testLockBodyLimit() throws Exception {
+        doTestLimit("LOCK", LOCK_BODY, true);
+    }
+
+
+    /*
+     * Only tests PROPFIND bodies exceeding limit. Other tests cover valid PROPFIND bodies.
+     */
+    @Test
+    public void testPropFindBodyLimit() throws Exception {
+        doTestLimit("PROPFIND", PROPFIND_PROP, true);
+    }
+
+
+    /*
+     * MKCOL bodies are only read when a content length is provided.
+     */
+    @Test
+    public void testMkColBodyLimit() throws Exception {
+        doTestLimit("MKCOL", PROPFIND_PROP, false);
+    }
+
+
+    @Test
+    public void testPropFindBodyWithinLimit() throws Exception {
+        Client client = startLimitTest(4096);
+        client.setRequest(new String[] {
+                "PROPFIND / HTTP/1.1" + SimpleHttpClient.CRLF +
+                    "Host: localhost:" + getPort() + SimpleHttpClient.CRLF +
+                    "Depth: 0" + SimpleHttpClient.CRLF +
+                    "Content-Length: " + PROPFIND_PROP.length() + SimpleHttpClient.CRLF +
+                    "Connection: Close" + SimpleHttpClient.CRLF +
+                    SimpleHttpClient.CRLF +
+                    PROPFIND_PROP
+                });
+        client.connect();
+        client.processRequest(true);
+        Assert.assertTrue(client.getResponseLine(), client.responseLineStartsWith("HTTP/1.1 207 "));
+    }
+
+
+    private Client startLimitTest(int limit) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // Create a temp webapp that can be safely written to
+        File tempWebapp = new File(getTemporaryDirectory(), "webdav-limit" + UUID.randomUUID());
+        Assert.assertTrue(tempWebapp.mkdirs());
+        addDeleteOnTearDown(tempWebapp);
+        Context ctxt = tomcat.addContext("", tempWebapp.getAbsolutePath());
+
+        Wrapper webdavServlet = Tomcat.addServlet(ctxt, "webdav", new WebdavServlet());
+        webdavServlet.addInitParameter("listings", "true");
+        webdavServlet.addInitParameter("secret", "foo");
+        webdavServlet.addInitParameter("readonly", "false");
+        webdavServlet.addInitParameter("maxRequestBodySize", Integer.toString(limit));
+
+        ctxt.addServletMappingDecoded("/*", "webdav");
+        tomcat.start();
+
+        Client client = new Client();
+        client.setPort(getPort());
+        return client;
+    }
+
+
+    private void doTestLimit(String method, String requestBody, boolean testChunked) throws Exception {
+
+        Client client = startLimitTest(10);
+
+        // With content length
+        client.setRequest(new String[] {
+                method + " /newcol HTTP/1.1" + SimpleHttpClient.CRLF +
+                    "Host: localhost:" + getPort() + SimpleHttpClient.CRLF +
+                    "Content-Length: " + requestBody.length() + SimpleHttpClient.CRLF +
+                    "Connection: Close" + SimpleHttpClient.CRLF +
+                    SimpleHttpClient.CRLF +
+                    requestBody
+                });
+        client.connect();
+        client.processRequest(true);
+        Assert.assertTrue(client.getResponseLine(), client.isResponse413());
+
+        if (!testChunked) {
+            return;
+        }
+
+        // Without content length
+        client.reset();
+
+        client.setRequest(new String[] {
+                method + " / HTTP/1.1" + SimpleHttpClient.CRLF +
+                    "Host: localhost:" + getPort() + SimpleHttpClient.CRLF +
+                    "Transfer-Encoding: chunked" + SimpleHttpClient.CRLF +
+                    "Connection: Close" + SimpleHttpClient.CRLF +
+                    SimpleHttpClient.CRLF +
+                    Integer.toHexString(requestBody.length()) + SimpleHttpClient.CRLF +
+                    requestBody + SimpleHttpClient.CRLF +
+                    "0" + SimpleHttpClient.CRLF +
+                    SimpleHttpClient.CRLF
+                });
+        client.connect();
+        client.processRequest(true);
+        Assert.assertTrue(client.getResponseLine(), client.isResponse413());
+    }
+
+
+    private static final class Client extends SimpleHttpClient {
+
+        @Override
+        public boolean isResponseBodyOK() {
+            return true;
+        }
+    }
+
 
     public static int getUrl(String path, ByteChunk out,
             Map<String, List<String>> resHead) throws IOException {

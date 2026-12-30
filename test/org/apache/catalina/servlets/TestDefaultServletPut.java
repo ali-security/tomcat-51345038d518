@@ -22,6 +22,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 
+import javax.servlet.ServletContext;
+
 import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -174,6 +176,17 @@ public class TestDefaultServletPut extends TomcatBaseTest {
 
         Assert.assertEquals(200,  rc);
         Assert.assertEquals(expectedEndText, responseBody.toString());
+
+        // The partial PUT must not leave a copy of the resource (named after
+        // the resource path) or any other temporary file in the work directory
+        File tempDir = (File) ctxt.getServletContext().getAttribute(ServletContext.TEMPDIR);
+        String[] leftOver = tempDir.list();
+        if (leftOver != null) {
+            for (String name : leftOver) {
+                Assert.assertFalse("Partial PUT left temporary file [" + name + "]",
+                        name.endsWith("test.txt") || name.startsWith("put-part-"));
+            }
+        }
     }
 
 

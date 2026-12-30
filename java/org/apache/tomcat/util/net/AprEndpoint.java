@@ -615,13 +615,18 @@ public class AprEndpoint extends AbstractEndpoint<Long,Long> implements SNICallB
             // Use the blocking status write lock as a proxy for a lock on
             // writing to the socket. Don't want to close it while another
             // thread is writing as that could trigger a JVM crash.
+            // The socket wrapper's monitor is taken first (close() takes it
+            // anyway) so the lock order matches socket processing, which holds
+            // the monitor before taking the blocking status read lock.
             for (SocketWrapperBase<Long> socketWrapper : connections.values()) {
-                WriteLock wl = ((AprSocketWrapper) socketWrapper).getBlockingStatusWriteLock();
-                wl.lock();
-                try {
-                    socketWrapper.close();
-                } finally {
-                    wl.unlock();
+                synchronized (socketWrapper) {
+                    WriteLock wl = ((AprSocketWrapper) socketWrapper).getBlockingStatusWriteLock();
+                    wl.lock();
+                    try {
+                        socketWrapper.close();
+                    } finally {
+                        wl.unlock();
+                    }
                 }
             }
 
@@ -2377,6 +2382,19 @@ public class AprEndpoint extends AbstractEndpoint<Long,Long> implements SNICallB
 
 
         @Override
+        public void close() {
+            /*
+             * Closing the socket while another thread is using it (e.g. to
+             * populate the remote/local address details) can trigger a JVM
+             * crash. Take the same lock (the socket wrapper's monitor) that
+             * socket processing holds while using the socket.
+             */
+            synchronized (this) {
+                super.close();
+            }
+        }
+
+        @Override
         protected void doClose() {
             if (log.isDebugEnabled()) {
                 log.debug("Calling [" + getEndpoint() + "].closeSocket([" + this + "])");
@@ -2584,95 +2602,107 @@ public class AprEndpoint extends AbstractEndpoint<Long,Long> implements SNICallB
 
         @Override
         protected void populateRemoteAddr() {
-            if (isClosed()) {
-                return;
-            }
-            try {
-                long socket = getSocket().longValue();
-                long sa = Address.get(Socket.APR_REMOTE, socket);
-                remoteAddr = Address.getip(sa);
-            } catch (Exception e) {
-                log.warn(sm.getString("endpoint.warn.noRemoteAddr", getSocket()), e);
+            synchronized (this) {
+                try {
+                    if (isClosed()) {
+                        return;
+                    }
+                    long socket = getSocket().longValue();
+                    long sa = Address.get(Socket.APR_REMOTE, socket);
+                    remoteAddr = Address.getip(sa);
+                } catch (Exception e) {
+                    log.warn(sm.getString("endpoint.warn.noRemoteAddr", getSocket()), e);
+                }
             }
         }
 
 
         @Override
         protected void populateRemoteHost() {
-            if (isClosed()) {
-                return;
-            }
-            try {
-                long socket = getSocket().longValue();
-                long sa = Address.get(Socket.APR_REMOTE, socket);
-                remoteHost = Address.getnameinfo(sa, 0);
-                if (remoteAddr == null) {
-                    remoteAddr = Address.getip(sa);
+            synchronized (this) {
+                try {
+                    if (isClosed()) {
+                        return;
+                    }
+                    long socket = getSocket().longValue();
+                    long sa = Address.get(Socket.APR_REMOTE, socket);
+                    remoteHost = Address.getnameinfo(sa, 0);
+                    if (remoteAddr == null) {
+                        remoteAddr = Address.getip(sa);
+                    }
+                } catch (Exception e) {
+                    log.warn(sm.getString("endpoint.warn.noRemoteHost", getSocket()), e);
                 }
-            } catch (Exception e) {
-                log.warn(sm.getString("endpoint.warn.noRemoteHost", getSocket()), e);
             }
         }
 
 
         @Override
         protected void populateRemotePort() {
-            if (isClosed()) {
-                return;
-            }
-            try {
-                long socket = getSocket().longValue();
-                long sa = Address.get(Socket.APR_REMOTE, socket);
-                Sockaddr addr = Address.getInfo(sa);
-                remotePort = addr.port;
-            } catch (Exception e) {
-                log.warn(sm.getString("endpoint.warn.noRemotePort", getSocket()), e);
+            synchronized (this) {
+                try {
+                    if (isClosed()) {
+                        return;
+                    }
+                    long socket = getSocket().longValue();
+                    long sa = Address.get(Socket.APR_REMOTE, socket);
+                    Sockaddr addr = Address.getInfo(sa);
+                    remotePort = addr.port;
+                } catch (Exception e) {
+                    log.warn(sm.getString("endpoint.warn.noRemotePort", getSocket()), e);
+                }
             }
         }
 
 
         @Override
         protected void populateLocalName() {
-            if (isClosed()) {
-                return;
-            }
-            try {
-                long socket = getSocket().longValue();
-                long sa = Address.get(Socket.APR_LOCAL, socket);
-                localName =Address.getnameinfo(sa, 0);
-            } catch (Exception e) {
-                log.warn(sm.getString("endpoint.warn.noLocalName"), e);
+            synchronized (this) {
+                try {
+                    if (isClosed()) {
+                        return;
+                    }
+                    long socket = getSocket().longValue();
+                    long sa = Address.get(Socket.APR_LOCAL, socket);
+                    localName =Address.getnameinfo(sa, 0);
+                } catch (Exception e) {
+                    log.warn(sm.getString("endpoint.warn.noLocalName"), e);
+                }
             }
         }
 
 
         @Override
         protected void populateLocalAddr() {
-            if (isClosed()) {
-                return;
-            }
-            try {
-                long socket = getSocket().longValue();
-                long sa = Address.get(Socket.APR_LOCAL, socket);
-                localAddr = Address.getip(sa);
-            } catch (Exception e) {
-                log.warn(sm.getString("endpoint.warn.noLocalAddr"), e);
+            synchronized (this) {
+                try {
+                    if (isClosed()) {
+                        return;
+                    }
+                    long socket = getSocket().longValue();
+                    long sa = Address.get(Socket.APR_LOCAL, socket);
+                    localAddr = Address.getip(sa);
+                } catch (Exception e) {
+                    log.warn(sm.getString("endpoint.warn.noLocalAddr"), e);
+                }
             }
         }
 
 
         @Override
         protected void populateLocalPort() {
-            if (isClosed()) {
-                return;
-            }
-            try {
-                long socket = getSocket().longValue();
-                long sa = Address.get(Socket.APR_LOCAL, socket);
-                Sockaddr addr = Address.getInfo(sa);
-                localPort = addr.port;
-            } catch (Exception e) {
-                log.warn(sm.getString("endpoint.warn.noLocalPort"), e);
+            synchronized (this) {
+                try {
+                    if (isClosed()) {
+                        return;
+                    }
+                    long socket = getSocket().longValue();
+                    long sa = Address.get(Socket.APR_LOCAL, socket);
+                    Sockaddr addr = Address.getInfo(sa);
+                    localPort = addr.port;
+                } catch (Exception e) {
+                    log.warn(sm.getString("endpoint.warn.noLocalPort"), e);
+                }
             }
         }
 

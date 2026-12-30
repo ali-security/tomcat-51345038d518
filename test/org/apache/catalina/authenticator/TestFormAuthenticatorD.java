@@ -121,10 +121,10 @@ public class TestFormAuthenticatorD extends TomcatBaseTest {
         Tomcat.addServlet(ctx, "error", new ErrorServlet());
         Tomcat.addServlet(ctx, "target", new TargetServlet());
         // Map Servlets (target gets mapped twice)
-        ctx.addServletMapping("/login", "login");
-        ctx.addServletMapping("/error", "error");
-        ctx.addServletMapping("/standard", "target");
-        ctx.addServletMapping("/admin", "target");
+        ctx.addServletMappingDecoded("/login", "login");
+        ctx.addServletMappingDecoded("/error", "error");
+        ctx.addServletMappingDecoded("/standard", "target");
+        ctx.addServletMappingDecoded("/admin", "target");
 
         // Configure the Realm
         TesterMapRealm realm = new TesterMapRealm();

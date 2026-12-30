@@ -243,6 +243,52 @@ public class TestSsl extends TomcatBaseTest {
         System.out.println("Renegotiation completed after " + wait + " ms");
     }
 
+    /*
+     * TLS 1.3 client initiated key updates (JSSE sends a KeyUpdate message for
+     * startHandshake() on a TLS 1.3 connection) require the server to wrap a
+     * response during unwrap. Check that repeated key updates are handled and
+     * the connection remains usable (CVE-2024-38286).
+     */
+    @Test
+    public void testKeyUpdateWorks() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        Context root = tomcat.addContext("", TEMP_DIR);
+        Wrapper w =
+            Tomcat.addServlet(root, "tester", new TesterServlet());
+        w.setAsyncSupported(true);
+        root.addServletMappingDecoded("/", "tester");
+
+        TesterSupport.initSsl(tomcat);
+
+        tomcat.start();
+
+        Assume.assumeTrue("TLS 1.3 has to be the default for this test",
+                TesterSupport.isDefaultTLSProtocolForTesting13(tomcat.getConnector()));
+
+        SSLContext sslCtx = SSLContext.getInstance(Constants.SSL_PROTO_TLSv1_3);
+        sslCtx.init(null, TesterSupport.getTrustManagers(), null);
+        SSLSocketFactory socketFactory = sslCtx.getSocketFactory();
+        SSLSocket socket = (SSLSocket) socketFactory.createSocket("localhost",
+                getPort());
+        socket.setSoTimeout(10000);
+
+        OutputStream os = socket.getOutputStream();
+        InputStream is = socket.getInputStream();
+        Reader r = new InputStreamReader(is);
+
+        doRequest(os, r);
+        Assert.assertEquals(Constants.SSL_PROTO_TLSv1_3, socket.getSession().getProtocol());
+
+        for (int i = 0; i < 5; i++) {
+            // Triggers a TLS 1.3 KeyUpdate
+            socket.startHandshake();
+            doRequest(os, r);
+        }
+
+        socket.close();
+    }
+
     private void doRequest(OutputStream os, Reader r) throws IOException {
         char[] expectedResponseLine = "HTTP/1.1 200 \r\n".toCharArray();
 

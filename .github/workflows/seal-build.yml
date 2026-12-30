@@ -1,0 +1,205 @@
+# Seal build for Apache Tomcat 9.0.x (tomcat-embed-core).
+#
+# Upstream has no GitHub Actions CI at this tag; its CI is .travis.yml
+# (Temurin 11.0.15+10, Ant 1.10.12, APR + tomcat-native, `ant test` for the
+# NIO, NIO2 and APR connectors via .travis/antTest.sh). This workflow ports
+# that onto GitHub Actions:
+#   - release_jar: `ant embed-jars` with the release toolchain recorded in
+#     build.properties.release, uploads tomcat-embed-core-<version>.jar.
+#   - tests: `ant test-<connector> test-status` for NIO, NIO2 and APR, each
+#     connector's suite split over parallel shards (.github/seal-select-tests.py;
+#     the shards partition test/**/Test*.java, so nothing is dropped), plus the
+#     JRE-version suites (util/compat, webresources, util/net endpoint tests)
+#     on JDK 17 and 21.
+name: seal-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: "Space-separated test class names to run (empty = full suite)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  ANT_VERSION: "1.10.12"
+  OPENSSL_VERSION: "1.1.1w"
+  OPENSSL_SHA256: "cf3098950cb4d853ad95c0841f1f9c6d3dc102dccfcacd521d93925208b76ac8"
+  TCNATIVE_VERSION: "1.2.35"
+
+jobs:
+  release_jar:
+    name: Build tomcat-embed-core jar
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "11.0.15+10"
+          cache: maven
+          cache-dependency-path: build.properties.default
+
+      - name: Cache Ant
+        uses: actions/cache@v4
+        with:
+          path: ~/tools/apache-ant-${{ env.ANT_VERSION }}
+          key: ant-${{ env.ANT_VERSION }}
+
+      - name: Cache build dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/tomcat-build-libs
+          key: tomcat-build-libs-${{ hashFiles('build.properties.default') }}
+          restore-keys: tomcat-build-libs-
+
+      - name: Install Ant ${{ env.ANT_VERSION }}
+        run: bash .github/seal-install-ant.sh
+
+      - name: Download build dependencies (with retries)
+        run: |
+          for i in 1 2 3 4 5 6; do
+            ant -noinput download-compile && exit 0
+            echo "download attempt $i failed, retrying in 30s"; sleep 30
+          done
+          exit 1
+
+      - name: Build embedded jars
+        run: |
+          java -version
+          ant -version
+          ant -noinput embed-jars
+
+      - name: Stage release jar
+        run: |
+          V=$(sed -n 's/^version\.\(major\|minor\|build\)=//p' build.properties.default | paste -sd.)
+          mkdir -p seal-dist
+          cp output/embed/tomcat-embed-core.jar "seal-dist/tomcat-embed-core-$V.jar"
+          ls -l seal-dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tomcat-embed-core-jar
+          path: seal-dist/tomcat-embed-core-*.jar
+          if-no-files-found: error
+
+  tests:
+    name: Test ${{ matrix.connector }} ${{ matrix.shard }} (JDK ${{ matrix.jdk }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        connector: [nio, nio2, apr]
+        shard: [catalina-a, catalina-b, coyote, websocket, tomcat, other]
+        jdk: ["11.0.15+10"]
+        include:
+          - { connector: nio, shard: jre, jdk: "17" }
+          - { connector: nio, shard: jre, jdk: "21" }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select test classes
+        id: sel
+        env:
+          TEST_FILTER: ${{ inputs.test-filter }}
+        run: |
+          SEL=$(python3 .github/seal-select-tests.py "${{ matrix.shard }}" "$TEST_FILTER")
+          if [ -z "$SEL" ]; then
+            echo "No test class of shard ${{ matrix.shard }} matches the test filter '$TEST_FILTER'; nothing to run in this job."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "test.name=$SEL" > seal-test-name.properties
+          fi
+
+      - uses: actions/setup-java@v4
+        if: steps.sel.outputs.run == 'true'
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.jdk }}
+          cache: maven
+          cache-dependency-path: build.properties.default
+
+      - name: Cache Ant
+        if: steps.sel.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/tools/apache-ant-${{ env.ANT_VERSION }}
+          key: ant-${{ env.ANT_VERSION }}
+
+      - name: Cache build dependencies
+        if: steps.sel.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/tomcat-build-libs
+          key: tomcat-build-libs-${{ hashFiles('build.properties.default') }}
+          restore-keys: tomcat-build-libs-
+
+      - name: Cache OpenSSL + tomcat-native
+        if: steps.sel.outputs.run == 'true'
+        id: native-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/native
+          key: native-${{ runner.os }}-${{ runner.arch }}-openssl-${{ env.OPENSSL_VERSION }}-tcnative-${{ env.TCNATIVE_VERSION }}-${{ hashFiles('.github/seal-build-native.sh') }}
+
+      - name: Install APR and Ant ${{ env.ANT_VERSION }}
+        if: steps.sel.outputs.run == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libapr1-dev
+          bash .github/seal-install-ant.sh
+
+      - name: Build OpenSSL ${{ env.OPENSSL_VERSION }} + tomcat-native ${{ env.TCNATIVE_VERSION }}
+        if: steps.sel.outputs.run == 'true' && steps.native-cache.outputs.cache-hit != 'true'
+        run: bash .github/seal-build-native.sh
+
+      - name: Regenerate expired test certificates
+        if: steps.sel.outputs.run == 'true'
+        run: bash .github/seal-make-test-certs.sh
+
+      - name: Configure test run
+        if: steps.sel.outputs.run == 'true'
+        run: |
+          # Same test settings as upstream .travis.yml, with a real OpenSSL
+          # binary so the OpenSSL cipher tests run too.
+          cp build.properties.default build.properties
+          {
+            echo
+            echo "test.threads=4"
+            echo "test.relaxTiming=true"
+            echo "test.excludePerformance=true"
+            echo "test.verbose=false"
+            echo "test.openssl.path=$HOME/native/openssl/bin/openssl"
+            echo "test.apr.loc=$HOME/native/tcnative/lib"
+            cat seal-test-name.properties
+          } >> build.properties
+          echo "LD_LIBRARY_PATH=$HOME/native/openssl/lib:$HOME/native/tcnative/lib" >> "$GITHUB_ENV"
+          tail -n 8 build.properties | cut -c1-300
+
+      - name: Download build dependencies (with retries)
+        if: steps.sel.outputs.run == 'true'
+        run: |
+          for i in 1 2 3 4 5 6; do
+            ant -noinput download-compile download-test-compile download-jacoco && exit 0
+            echo "download attempt $i failed, retrying in 30s"; sleep 30
+          done
+          exit 1
+
+      - name: Run tests (${{ matrix.connector }}, ${{ matrix.shard }})
+        if: steps.sel.outputs.run == 'true'
+        run: |
+          java -version
+          ant -version
+          "$HOME/native/openssl/bin/openssl" version
+          ant -noinput test-${{ matrix.connector }} test-status
+
+      - name: JUnit summary
+        if: always() && steps.sel.outputs.run == 'true'
+        run: python3 .github/seal-test-summary.py output/build/logs "${{ matrix.connector }} ${{ matrix.shard }} JDK ${{ matrix.jdk }}"

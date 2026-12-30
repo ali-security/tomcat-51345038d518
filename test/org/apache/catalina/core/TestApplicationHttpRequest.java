@@ -18,6 +18,7 @@ package org.apache.catalina.core;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -31,6 +32,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
+import org.apache.catalina.Session;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
 import org.apache.tomcat.util.ExceptionUtils;
@@ -353,5 +355,33 @@ public class TestApplicationHttpRequest extends TomcatBaseTest {
                 pw.print("OK");
             }
         }
+    }
+
+
+    @Test
+    public void testRecycleWithFailingSessionEndAccess() {
+        HttpServletRequest wrapped = (HttpServletRequest) Proxy.newProxyInstance(
+                TestApplicationHttpRequest.class.getClassLoader(),
+                new Class<?>[] { HttpServletRequest.class },
+                (proxy, method, args) -> null);
+        final boolean[] endAccessCalled = new boolean[1];
+        Session session = (Session) Proxy.newProxyInstance(
+                TestApplicationHttpRequest.class.getClassLoader(),
+                new Class<?>[] { Session.class },
+                (proxy, method, args) -> {
+                    if ("endAccess".equals(method.getName())) {
+                        endAccessCalled[0] = true;
+                        throw new IllegalStateException("Tester session endAccess failure");
+                    }
+                    return null;
+                });
+
+        ApplicationHttpRequest request = new ApplicationHttpRequest(wrapped, new StandardContext(), false);
+        request.session = session;
+
+        // Must not throw
+        request.recycle();
+
+        Assert.assertTrue(endAccessCalled[0]);
     }
 }

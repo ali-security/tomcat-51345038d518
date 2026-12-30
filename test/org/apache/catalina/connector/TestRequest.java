@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.charset.UnsupportedCharsetException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
@@ -40,6 +41,7 @@ import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.Part;
 
 import org.junit.Assert;
 import org.junit.Ignore;
@@ -985,6 +987,89 @@ public class TestRequest extends TomcatBaseTest {
                 throws ServletException, IOException {
             // Container will handle any errors
             req.getReader();
+        }
+    }
+
+
+    @Test
+    public void testRecycleWithFailingPartDelete() {
+        Request request = new Request(null);
+        TesterPart failing = new TesterPart(true);
+        TesterPart working = new TesterPart(false);
+        List<Part> parts = new ArrayList<>();
+        parts.add(failing);
+        parts.add(working);
+        request.parts = parts;
+
+        // Must not throw and must continue to clean up the remaining parts
+        request.recycle();
+
+        Assert.assertTrue(failing.deleteCalled);
+        Assert.assertTrue(working.deleteCalled);
+        Assert.assertNull(request.parts);
+    }
+
+
+    private static class TesterPart implements Part {
+
+        private final boolean fail;
+        private boolean deleteCalled = false;
+
+        TesterPart(boolean fail) {
+            this.fail = fail;
+        }
+
+        @Override
+        public InputStream getInputStream() throws IOException {
+            return null;
+        }
+
+        @Override
+        public String getContentType() {
+            return null;
+        }
+
+        @Override
+        public String getName() {
+            return "tester";
+        }
+
+        @Override
+        public String getSubmittedFileName() {
+            return null;
+        }
+
+        @Override
+        public long getSize() {
+            return 0;
+        }
+
+        @Override
+        public void write(String fileName) throws IOException {
+            // NO-OP
+        }
+
+        @Override
+        public void delete() throws IOException {
+            deleteCalled = true;
+            if (fail) {
+                throw new IllegalStateException("Tester part delete failure");
+            }
+        }
+
+        @Override
+        public String getHeader(String name) {
+            return null;
+        }
+
+        @Override
+        public Collection<String> getHeaders(String name) {
+            return null;
+        }
+
+        @Override
+        public Collection<String> getHeaderNames() {
+            return null;
         }
     }
 }

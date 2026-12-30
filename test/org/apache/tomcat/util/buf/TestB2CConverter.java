@@ -140,4 +140,12 @@ public class TestB2CConverter {
         }
         Assert.assertNotNull(e);
     }
+
+
+    @Test
+    public void testRecycleWithFailingDecoderReset() {
+        B2CConverter conv = new B2CConverter(new TesterFailingResetCharset());
+        // Must not throw
+        conv.recycle();
+    }
 }

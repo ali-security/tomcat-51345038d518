@@ -120,7 +120,7 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
      */
     protected final ConnectionSettingsLocal localSettings;
 
-    private HpackDecoder hpackDecoder;
+    private volatile HpackDecoder hpackDecoder;
     private HpackEncoder hpackEncoder;
 
     private final ConcurrentNavigableMap<Integer,AbstractNonZeroStream> streams = new ConcurrentSkipListMap<>();
@@ -1936,7 +1936,15 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
             // priority tree.
             if (current instanceof Stream) {
                 streams.put(original.getIdentifier(), replacement);
-                getHpackDecoder().compareAndSetHeaderEmitter((Stream) current, HEADER_SINK);
+                /*
+                 * Read the field directly. getHpackDecoder() creates the decoder lazily and is only safe to call
+                 * from the thread reading frames. This method is usually called from the thread that processed the
+                 * stream. If there is no decoder yet, there is no header emitter to clear.
+                 */
+                HpackDecoder decoder = hpackDecoder;
+                if (decoder != null) {
+                    decoder.compareAndSetHeaderEmitter((Stream) current, HEADER_SINK);
+                }
                 original.replaceStream(replacement);
             }
         }

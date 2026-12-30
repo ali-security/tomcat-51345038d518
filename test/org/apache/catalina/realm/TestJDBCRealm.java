@@ -18,6 +18,7 @@ package org.apache.catalina.realm;
 
 import java.security.Principal;
 import java.sql.Connection;
+import java.util.List;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -136,6 +137,10 @@ public class TestJDBCRealm extends TomcatBaseTest {
         p = realm.getPrincipal("tomcat");
         Assert.assertTrue(p instanceof GenericPrincipal);
         Assert.assertEquals(0, ((GenericPrincipal) p).getRoles().length);
+
+        List<String> roles = realm.getRoles("tomcat");
+        Assert.assertNotNull(roles);
+        Assert.assertEquals(0, roles.size());
 
         Assert.assertNull(realm.getPrincipal("nobody"));
     }

@@ -111,7 +111,7 @@ public class TestAbstractAccessLogValveRequestEscape {
 
     @Test
     public void testRequestURIElementEscapes() {
-        Request request = createRequest("GET", "/a\u007fbé", null);
+        Request request = createRequest("GET", "/a\u007fb\u00e9", null);
         Assert.assertEquals("/a\\u007fb\\u00e9",
                 render(new AbstractAccessLogValve.RequestURIElement(), request));
     }

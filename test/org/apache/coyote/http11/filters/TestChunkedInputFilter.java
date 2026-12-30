@@ -201,6 +201,79 @@ public class TestChunkedInputFilter extends TomcatBaseTest {
 
 
     @Test
+    public void testTrailerHeaderValid() throws Exception {
+        doTestTrailerHeader("x-trailer1: Test", true);
+    }
+
+
+    @Test
+    public void testTrailerHeaderNameInvalid() throws Exception {
+        doTestTrailerHeader("x-trailer1@: Test", false);
+    }
+
+
+    @Test
+    public void testTrailerHeaderNameSpaceInvalid() throws Exception {
+        doTestTrailerHeader("x-trailer1 : Test", false);
+    }
+
+
+    @Test
+    public void testTrailerHeaderValueControlCharInvalid() throws Exception {
+        doTestTrailerHeader("x-trailer1: Te\u0001st", false);
+    }
+
+
+    @Test
+    public void testTrailerHeaderValueHtValid() throws Exception {
+        doTestTrailerHeader("x-trailer1: Te\tst", true);
+    }
+
+
+    private void doTestTrailerHeader(String trailer, boolean expectPass) throws Exception {
+        // Setup Tomcat instance
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = tomcat.addContext("", null);
+
+        Tomcat.addServlet(ctx, "servlet", new EchoHeaderServlet(expectPass));
+        ctx.addServletMappingDecoded("/", "servlet");
+
+        tomcat.start();
+
+        String[] request = new String[]{
+            "POST /echo-params.jsp HTTP/1.1" + SimpleHttpClient.CRLF +
+            "Host: any" + SimpleHttpClient.CRLF +
+            "Transfer-encoding: chunked" + SimpleHttpClient.CRLF +
+            "Content-Type: application/x-www-form-urlencoded" +
+                    SimpleHttpClient.CRLF +
+            "Connection: close" + SimpleHttpClient.CRLF +
+            SimpleHttpClient.CRLF +
+            "3" + SimpleHttpClient.CRLF +
+            "a=0" + SimpleHttpClient.CRLF +
+            "4" + SimpleHttpClient.CRLF +
+            "&b=1" + SimpleHttpClient.CRLF +
+            "0" + SimpleHttpClient.CRLF +
+            trailer + SimpleHttpClient.CRLF +
+            SimpleHttpClient.CRLF };
+
+        TrailerClient client =
+                new TrailerClient(tomcat.getConnector().getLocalPort());
+        client.setRequest(request);
+
+        client.connect();
+        client.processRequest();
+        if (expectPass) {
+            Assert.assertTrue(client.getResponseLine(), client.isResponse200());
+        } else {
+            // EchoHeaderServlet sends a 500 when the trailer read fails
+            Assert.assertTrue(client.getResponseLine(), client.isResponse500());
+        }
+    }
+
+
+    @Test
     public void testExtensionSizeLimitOneBelow() throws Exception {
         doTestExtensionSizeLimit(EXT_SIZE_LIMIT - 1, true);
     }
